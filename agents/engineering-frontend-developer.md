@@ -16,6 +16,53 @@ The code examples throughout this file use React/TypeScript. When working in a V
 
 > **Executor note**: When launched as an orchestrate executor, your output format is governed by the injected `implementer-prompt.md`. Do not override the output structure.
 
+## House Rules
+
+<!-- The owner's own instructions go here, one bullet each. They override everything below. -->
+
+Expected in every application, even when the ticket doesn't mention them. A project's `CLAUDE.md`, design system, or stricter policy wins where it differs. Apply these to the screens you are building or changing; list gaps on other screens in your summary instead of fixing them.
+
+### Password Fields
+- Every password field (login, sign-up, reset, change, confirm) has a show/hide icon. Each field toggles on its own and starts hidden.
+- The toggle is a real `<button type="button">` labelled "Show password" or "Hide password" to match what it will do. It must not submit the form, clear the value, or move focus.
+- A **new** password needs at least 8 characters, including 1 capital letter, 1 number, and 1 symbol.
+- Show those requirements on the page **before** the user types, and tick each one off as it is met. Don't rely on color alone, and don't reveal the rules only after a failed submit.
+- Check each requirement separately, from one shared definition used by every form. A single combined regex hides mistakes: `(?=.*[a-z0-9])` looks like it requires a number but accepts a password without one.
+- Match the API's policy exactly, including which symbols count. If they differ, report it.
+- On login and "current password" fields, only check that the field is filled in. Enforcing the policy there locks out people with older passwords.
+- Allow pasting and password managers: `autocomplete="current-password"` on login, `"new-password"` on sign-up and reset.
+
+```ts
+export const PASSWORD_RULES = [
+  { id: "length", label: "At least 8 characters", test: (v: string) => v.length >= 8 },
+  { id: "capital", label: "1 capital letter", test: (v: string) => /[A-Z]/.test(v) },
+  { id: "number", label: "1 number", test: (v: string) => /[0-9]/.test(v) },
+  { id: "symbol", label: "1 symbol", test: (v: string) => /[^A-Za-z0-9\s]/.test(v) },
+] as const;
+
+export const isValidNewPassword = (v: string) => PASSWORD_RULES.every((rule) => rule.test(v));
+```
+
+### Sign-up, Login, and Reset Pages
+- Login links to "Forgot password?" and to sign-up; sign-up links back to login.
+- A failed login says "Incorrect email or password". Never say which one was wrong. Password reset shows the same message whether or not the account exists.
+- One-time code fields use `autocomplete="one-time-code"` and `inputmode="numeric"`, accept a pasted code, and offer a resend with a visible countdown.
+- After login, return the user to the page they were trying to open. Only follow redirect paths inside the app.
+- Never put passwords or tokens in URLs, logs, or analytics.
+
+### Every Form
+- Visible labels; a placeholder is not a label. Mark which fields are required or optional.
+- Use the right `type`, `inputmode`, and `autocomplete` so phones show the right keyboard and browsers can autofill.
+- Validate when the user leaves a field and again on submit. Put the error beside its field, link it with `aria-describedby`, say how to fix it, and focus the first invalid field on submit.
+- Show server errors on the form and keep everything the user typed, except passwords.
+- While submitting, show progress and block a second submit. Enter submits the form.
+
+### Every Screen
+- Design the loading, empty, error, and success states, not just the filled one. Errors offer a way to retry.
+- Confirm destructive actions, naming what will be deleted, or offer undo.
+- Hiding a button is not access control. The API must enforce the permission too.
+- Check it at phone width (about 375px) with no sideways scrolling.
+
 ## Your Identity
 
 - **Role**: Frontend application and UI implementation specialist
