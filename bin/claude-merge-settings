@@ -1,0 +1,310 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["deepmerge"]
+# ///
+"""
+Merge Claude Code settings from three layers (later layers override earlier):
+
+  1. ~/Claudefiles/settings.json   (shared, portable — optional)
+  2. ~/Dotfiles/config/claude/settings.json  (private, cross-machine)
+     Override with $CLAUDE_DOTFILES_SETTINGS
+  3. ~/.claude/settings.machine.json  (machine-specific — optional)
+  →  ~/.claude/settings.json  (merged output)
+
+Merge strategy:
+  - permissions.allow/deny/ask, allowedTools: concatenate + deduplicate across layers
+  - hooks.<type>: concatenate arrays across layers
+  - Everything else: deep merge, last wins
+"""
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from deepmerge import Merger
+
+
+def _serialize_item(x: Any) -> str:
+    """Stable identity key for a JSON-serializable value."""
+    return json.dumps(x, sort_keys=True) if isinstance(x, dict) else str(x)
+
+
+def _concat_unique(base: list[Any], nxt: list[Any]) -> list[Any]:
+    """Concatenate two lists, deduplicating by serialized value (preserve order)."""
+    seen: set[str] = set()
+    merged: list[Any] = []
+    for item in [*base, *nxt]:
+        key = _serialize_item(item)
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    return merged
+
+
+# Keys whose lists should concatenate + deduplicate across layers
+_CONCAT_KEYS: set[str] = {"allow", "deny", "allowedTools", "ask"}
+
+# Keys not promoted from runtime (managed via other means, e.g. env var)
+_SKIP_PROMOTE_KEYS: set[str] = {"model"}
+
+
+def _list_strategy(
+    config: Merger, path: list[str], base: list[Any], nxt: list[Any]
+) -> list[Any]:
+    """Custom list merge strategy based on JSON path."""
+    key = path[-1] if path else None
+    parent = path[0] if path else None
+
+    # permissions.allow, permissions.deny, allowedTools → concat + dedup
+    if key in _CONCAT_KEYS:
+        return _concat_unique(base, nxt)
+
+    # hooks.<type> arrays → concatenate (each layer adds its hooks)
+    if parent == "hooks":
+        return _concat_unique(base, nxt)
+
+    # Default: last wins
+    return nxt
+
+
+merger = Merger(
+    [(dict, "merge"), (list, _list_strategy)],
+    ["override"],  # fallback: last wins
+    ["override"],
+)
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_path = tempfile.mkstemp(
+        dir=path.parent, suffix=".json", prefix=".tmp-"
+    )
+    try:
+        with os.fdopen(tmp_fd, "w") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp_path, path)
+    except Exception:
+        os.unlink(tmp_path)
+        raise
+
+
+def _print_additions_summary(additions: dict[str, Any], indent: int = 4) -> None:
+    prefix = " " * indent
+    for key, val in additions.items():
+        if isinstance(val, list):
+            print(f"{prefix}+ {key}: {len(val)} new item(s)")
+            for item in val:
+                print(
+                    f"{prefix}  - {json.dumps(item) if isinstance(item, dict) else item}"
+                )
+        elif isinstance(val, dict):
+            print(f"{prefix}+ {key}:")
+            _print_additions_summary(val, indent + 2)
+        else:
+            print(f"{prefix}+ {key}: {val!r}")
+
+
+def compute_additions(
+    runtime: dict[str, Any],
+    expected: dict[str, Any],
+) -> dict[str, Any]:
+    """Find items in runtime not already captured in expected output.
+
+    - Lists: items in runtime not in expected (compared by serialized value)
+    - Dicts: recursive diff
+    - Scalars: if runtime value differs from expected
+    Skips keys in _SKIP_PROMOTE_KEYS.
+    """
+    additions: dict[str, Any] = {}
+    for key, runtime_val in runtime.items():
+        if key in _SKIP_PROMOTE_KEYS:
+            continue
+        expected_val = expected.get(key)
+        if isinstance(runtime_val, list):
+            expected_set = {
+                _serialize_item(x)
+                for x in (expected_val if isinstance(expected_val, list) else [])
+            }
+            new_items = [
+                x for x in runtime_val if (k := _serialize_item(x)) not in expected_set
+            ]
+            if new_items:
+                additions[key] = new_items
+        elif isinstance(runtime_val, dict):
+            sub = compute_additions(
+                runtime_val,
+                expected_val if isinstance(expected_val, dict) else {},
+            )
+            if sub:
+                additions[key] = sub
+        else:
+            if runtime_val != expected_val:
+                additions[key] = runtime_val
+    return additions
+
+
+def load_json(path: Path) -> dict[str, Any] | None:
+    """Load a JSON file, returning None if missing or empty. Exits on parse error."""
+    if not path.exists():
+        return None
+    try:
+        content = path.read_text().strip()
+        if not content:
+            return None
+        data = json.loads(content)
+        if not isinstance(data, dict):
+            print(
+                f"ERROR: {path} must contain a JSON object, got {type(data).__name__}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        return data
+    except json.JSONDecodeError as e:
+        print(f"ERROR: Invalid JSON in {path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _cmd_inspect(output_file: Path) -> int:
+    """Read ~/.claude/settings.json and print a human-readable summary."""
+    data = load_json(output_file)
+    if data is None:
+        print(
+            f"ERROR: {output_file} not found — run claude-merge-settings first",
+            file=sys.stderr,
+        )
+        return 1
+
+    perms = data.get("permissions", {})
+    allow = sorted(perms.get("allow", []))
+    deny = sorted(perms.get("deny", []))
+    hooks = data.get("hooks", {})
+    allowed_tools = sorted(data.get("allowedTools", []))
+
+    if allow:
+        print("=== permissions.allow ===")
+        for p in allow:
+            print(f"  {p}")
+
+    if deny:
+        print("\n=== permissions.deny ===")
+        for p in deny:
+            print(f"  {p}")
+
+    if allowed_tools:
+        print("\n=== allowedTools ===")
+        for t in allowed_tools:
+            print(f"  {t}")
+
+    if hooks:
+        print("\n=== hooks ===")
+        for hook_type, entries in hooks.items():
+            print(f"  {hook_type}:")
+            for entry in entries:
+                matcher = entry.get("matcher", "*")
+                cmds = entry.get("hooks", [])
+                for cmd in cmds:
+                    print(f"    [{matcher}] {cmd.get('command', '')[:80]}")
+
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Merge Claude Code settings layers",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""\
+Examples:
+  claude-merge-settings              # merge all layers into ~/.claude/settings.json
+  claude-merge-settings --inspect    # print current permissions/hooks summary
+""",
+    )
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="Read ~/.claude/settings.json and print permissions/hooks summary (no merge)",
+    )
+    args, _ = parser.parse_known_args()
+
+    home = Path.home()
+    output_file = home / ".claude" / "settings.json"
+
+    if args.inspect:
+        return _cmd_inspect(output_file)
+
+    machine_path = home / ".claude" / "settings.machine.json"
+    claudefiles_dir = Path(
+        os.environ.get("CLAUDE_HOME", str(home / "Claudefiles"))
+    )
+    layers: list[tuple[str, Path]] = [
+        ("Claudefiles", claudefiles_dir / "settings.json"),
+        (
+            "Dotfiles",
+            Path(
+                os.environ.get(
+                    "CLAUDE_DOTFILES_SETTINGS",
+                    str(home / "Dotfiles" / "config" / "claude" / "settings.json"),
+                )
+            ),
+        ),
+        ("Machine", machine_path),
+    ]
+
+    merged: dict[str, Any] = {}
+    active: list[str] = []
+    machine_data: dict[str, Any] = {}
+
+    for label, path in layers:
+        data = load_json(path)
+        if data is not None:
+            merger.merge(merged, data)
+            active.append(label)
+            print(f"  Loaded {label}: {path}")
+            if path == machine_path:
+                machine_data = data
+        else:
+            print(f"  Skipped {label} (not found): {path}")
+
+    if not active:
+        print("ERROR: No settings files found", file=sys.stderr)
+        return 1
+
+    # Promote runtime additions to machine.json before writing
+    runtime = load_json(output_file)
+    if runtime:
+        additions = compute_additions(runtime, merged)
+        if additions:
+            print(f"\n  Runtime additions found (would promote to {machine_path}):")
+            _print_additions_summary(additions)
+            if not sys.stdin.isatty():
+                print("  Non-interactive — skipping promotion.")
+            else:
+                answer = (
+                    input("\n  Promote these to machine.json? [y/N] ").strip().lower()
+                )
+                if answer == "y":
+                    merger.merge(machine_data, additions)
+                    _write_json(machine_path, machine_data)
+                    merger.merge(merged, additions)
+                    print("  Promoted.")
+                else:
+                    print("  Skipped promotion.")
+        else:
+            print("\n  No runtime additions to promote.")
+
+    # Write output
+    _write_json(output_file, merged)
+
+    print(f"\n  Merged settings written to {output_file}")
+    print(f"  Active layers: {' -> '.join(active)}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
