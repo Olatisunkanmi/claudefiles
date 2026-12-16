@@ -126,10 +126,12 @@ Work through each dimension. Record findings with evidence. If a dimension has n
 - Grep match exists for a function/class that does the same thing as new code? → DUPLICATE
 - New code reimplements something from stdlib or an already-imported library? → DUPLICATE
 - Require a **concrete grep match** before flagging. Speculation is not evidence.
+- Password policy: if the diff touches one, grep for other definitions (`password`, `(?=`). Forms and API must share one policy. A second copy is DUPLICATE; copies that accept different passwords are INCONSISTENT, citing a password that one accepts and the other rejects.
 
 #### 2. Misplacement
 - Compare the file's directory (its layer: `models/`, `services/`, `utils/`, `routes/`, etc.) against what the file's responsibilities suggest
 - Check: do sibling files have consistent responsibilities? Is this file an odd one out?
+- New `utils/`, `helpers/`, `common/`, or `misc/` folder in a repo that doesn't already use them? → NAMING, and suggest a name for what it does
 
 #### 3. Interface inconsistency
 - Compare the new function/class API against 2–3 existing similar functions found in sibling files
@@ -155,6 +157,7 @@ Work through each dimension. Record findings with evidence. If a dimension has n
 #### 7. Unexpected coupling
 - New import of a module type not seen in sibling files of the same layer → COUPLED
 - Especially flag: business logic importing from presentation layer, data layer importing from service layer, etc.
+- Backend dependencies run one way: controller → service → data access. Flag a controller that imports a repository or ORM model, or a service that takes `req`, `res`, or `Request`. Where the repo has no repository layer, services using the ORM directly is fine.
 
 ---
 

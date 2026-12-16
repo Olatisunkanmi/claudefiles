@@ -32,6 +32,8 @@ When invoked:
    ```
    Fall back in order: `@{upstream}...HEAD` → default branch diff → `HEAD~1`
    - `.py` files → apply code review sections + run static analysis
+   - `.ts`, `.tsx`, `.js`, `.jsx`, `.vue`, `.svelte` files → apply code review sections + run the project's own type check and linter on the changed files, without auto-fix
+   - Any application code → apply House Rules below
    - `.md` files in `skills/`, `commands/`, `agents/`, or `rules/` → apply Skill & Markdown File Checks below
 2. Run static analysis for Python files if available
 3. Begin review
@@ -65,11 +67,37 @@ Apply the rules from `rules/common/python.md` (auto-loaded) and general best pra
 - Bare except clauses / swallowed exceptions
 - Mutable default arguments
 - Resource leaks (files, connections not closed)
-- Functions over 50 lines or nesting over 4 levels
+- Functions over 80 lines (not counting blank lines and comments) or nesting over 4 levels. Under 50 is the target, but don't report a 50-80 line function for length alone
 - Duplicate code / reimplemented stdlib functionality
 - Missing `if __name__ == "__main__"` guard on scripts
 
 Do not add verbose examples for patterns the model already knows. Flag the issue, cite the line, show the fix.
+
+## House Rules
+
+The developer agents hold the owner's rules. Read the `## House Rules` section of each file that matches the diff, and check the changed code against it:
+
+| Changed code | Read |
+|---|---|
+| UI (React, Vue, Angular, Svelte, HTML) | `~/.claude/agents/engineering-frontend-developer.md` |
+| NestJS, Express, or other Node backend | `~/.claude/agents/engineering-nestjs-developer.md` |
+| Python backend | `~/.claude/agents/engineering-backend-developer.md` |
+
+If a file is missing, say so in the assessment instead of guessing its rules.
+
+**HIGH:**
+- New-password field or endpoint that doesn't require all of: 8+ characters, 1 capital letter, 1 number, 1 symbol. Test the actual check against a password missing each one; don't trust the error message or a regex that looks right
+- Password policy enforced only in the frontend, or applied to login or "current password" fields
+- Password field with no show/hide button, or a new-password page that doesn't show the requirements before the user types
+- Login or reset response that reveals whether an account exists
+- New login, reset, or one-time-code endpoint with no rate limit
+- Writes to 2 or more tables outside a transaction, or emails, notifications, and jobs sent before the commit
+- Controller or router querying the database directly
+- Lint limit raised, or rule disabled, just to pass
+
+**MEDIUM:** every other House Rule, such as parameter count, complexity, file size, catch-all folder names, and missing loading, empty, or error states.
+
+The repo's `CLAUDE.md`, established conventions, and any stricter policy win over House Rules. If a function or file was already over a limit, report it only when this change makes it worse.
 
 ## Performance (MEDIUM)
 
@@ -86,6 +114,8 @@ ruff format .
 bandit -r .
 pip-audit
 pytest
+npx tsc --noEmit          # TypeScript projects
+npx eslint <changed files> # never with --fix
 agnix .   # when reviewing agents/, skills/, or commands/ changes
 ```
 

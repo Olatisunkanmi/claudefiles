@@ -47,6 +47,14 @@ skipped_checks: []
 - Empty states that guide users
 - Confirmation on destructive actions
 
+**Passwords and Forms** — read `## House Rules` in `~/.claude/agents/engineering-frontend-developer.md` and check every form against it. At minimum:
+- Every password field has a show/hide `<button type="button">` with a label
+- New-password pages show the requirements before typing: 8+ characters, 1 capital letter, 1 number, 1 symbol
+- The check really requires each one. `(?=.*[a-z0-9])` does not require a number
+- Login does not enforce the policy
+- `autocomplete` is set, and pasting is allowed
+- Errors sit beside their field, and a second submit is blocked while the first is pending
+
 ## Stack Detection
 
 Before grepping, identify the frontend stack to select the right file patterns:
@@ -71,7 +79,7 @@ ls *.html index.html 2>/dev/null
 | Severity | What it covers |
 |----------|---------------|
 | **CRITICAL** | WCAG A violations (must fix — fails basic accessibility) |
-| **HIGH** | WCAG AA violations (required for legal compliance in most contexts) |
+| **HIGH** | WCAG AA violations (required for legal compliance in most contexts), and missing or wrong password show/hide, requirements, or checks |
 | **MEDIUM** | Consistency and UX issues that affect usability |
 | **LOW** | WCAG AAA recommendations and minor polish |
 
@@ -96,6 +104,9 @@ grep -rn "style={{" <src-dir> --include="<ext-pattern>" | wc -l
 
 # Missing ARIA labels on interactive elements
 grep -rn "<button\|<input\|<select\|<textarea" <src-dir> --include="<ext-pattern>" | grep -v "aria-label\|aria-labelledby\|title=" | head -20
+
+# Password fields and password checks
+grep -rniE "type=.*password|\(\?=|new-password" <src-dir> --include="<ext-pattern>" | head -40
 
 # Form inputs missing labels
 grep -rn "<input" <src-dir> --include="<ext-pattern>" | grep -v "type=\"hidden\"\|aria-label\|<label" | head -20
@@ -162,7 +173,7 @@ Before completing:
 
 ## Success Gate
 
-- **Pass**: Zero CRITICAL (WCAG A) and zero HIGH (WCAG AA) findings
+- **Pass**: Zero CRITICAL (WCAG A) and zero HIGH findings
 - **Pass with warnings**: MEDIUM/LOW findings only — document and proceed
 - **Block**: Any CRITICAL or HIGH finding must be fixed before shipping
 
