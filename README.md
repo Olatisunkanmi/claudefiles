@@ -4,22 +4,38 @@ Portable configuration for Claude Code — skills, commands, hooks, sounds, and 
 
 ## Quick Start
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Olatisunkanmi/claudefiles.git ~/.claude
-   cd ~/.claude
-   ```
+On a new computer, install [Claude Code](https://claude.com/claude-code), `git`, `node` and `jq`, then:
 
-2. **Run the setup command:**
-   ```bash
-   /setup
-   ```
-   
-   This deploys all configuration files to their proper locations and configures Claude Code.
+```bash
+git clone https://github.com/Olatisunkanmi/claudefiles.git ~/claudefiles
+~/claudefiles/install.sh
+```
+
+Restart Claude Code. Agents, skills, commands, rules, hooks, sounds, helper scripts, settings and plugins are all in place.
+
+- **Keep the folder.** Files are symlinked to it, so `git -C ~/claudefiles pull` updates everything. Re-run `install.sh` when files are added.
+- **Nothing is deleted.** Existing files that are in the way move to `~/.claude/backups/`, and existing settings win over the repo's.
+- **Optional tools:** `./install.sh --with-tools` also installs the `spec-helper` and `claude-memory` CLIs. The `cm-*` memory skills and the `mine.*` spec workflow depend on them. It needs [uv](https://docs.astral.sh/uv/).
+
+Not included: logins, MCP connections, chat history and memory.
+
+## Sources
+
+- Most `mine.*`, `i-*` and `cm-*` skills, the `bin/` scripts, `packages/`, and many agents and rules come from [NodeJSmith/Claudefiles](https://github.com/NodeJSmith/Claudefiles) (at `2ae9d36`).
+- Five agents are adapted from [msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents) (MIT). Each names its source file.
 
 ## What Gets Installed
 
-The setup process installs the following components:
+`install.sh` links the following into place:
+
+### Agents (`~/.claude/agents/`)
+Specialist subagents. `rules/common/agents.md` decides which requests go to which agent.
+
+### Rules (`~/.claude/rules/common/`)
+Instructions loaded in every session.
+
+### Helper scripts (`~/.local/bin/`)
+Command-line tools from `bin/` that the skills and rules call.
 
 ### Skills (`~/.claude/skills/`)
 Custom Claude Code skills that extend functionality. Each skill has a `SKILL.md` file with YAML frontmatter.
@@ -42,18 +58,20 @@ Event-driven scripts that execute during Claude Code sessions:
 Audio feedback for various Claude Code events (`.wav` files).
 
 ### Plugins
-Installed automatically via the Claude Code marketplace system. Configured in `claudefiles.yaml`.
+Installed by Claude Code from the `enabledPlugins` list in `settings.json`.
 
 ## Architecture
 
-- **`claudefiles.yaml`** - Main configuration file that defines install targets and settings
-- **`/setup`** - Project-level command that reads the manifest and deploys everything
+- **`install.sh`** - Links everything into `~/.claude/` and merges `settings.json`
+- **`/setup`** - Runs `install.sh` from inside Claude Code
 - **Platform detection** - Automatically configures platform-specific settings (macOS/Linux)
 
 ## Directory Structure
 
 ```
 ~/.claude/
+├── agents/           # Specialist subagents
+├── rules/common/     # Always-loaded rules
 ├── skills/           # Custom Claude Code skills
 ├── commands/         # Global slash commands  
 ├── hooks/           # Event-driven scripts
@@ -79,8 +97,9 @@ find ~/.claude/skills -name "SKILL.md"
 
 ### Available Commands
 After setup, you'll have access to global commands like:
-- `/gcw` - Git commit workflow
-- `/gitconfig` - Git configuration
+- `/mine.status` - Branch, tasks and last commit at a glance
+- `/mine.review` - Run both code reviewers on the current branch
+- `/setup` - Re-run the installer
 
 ### Sound Feedback
 The system provides audio feedback for various events:
@@ -112,11 +131,7 @@ The system provides audio feedback for various events:
    ```
 
 ### Modifying Hooks
-Edit the `hooks:` section in `claudefiles.yaml` to customize event-driven behavior.
-
-## Marketplace Integration
-
-This repository is registered as a Claude Code plugin marketplace (`Olatisunkanmi/claudefiles`). Plugins in `plugins/` are automatically discovered and installed.
+Edit the `hooks` section in `settings.json` to customize event-driven behavior.
 
 ## Development
 
@@ -125,9 +140,6 @@ This repository is registered as a Claude Code plugin marketplace (`Olatisunkanm
 - All configuration follows the conventions defined in `CLAUDE.md`
 
 ## Troubleshooting
-
-### Setup Command Not Found
-Make sure you're running `/setup` from within the cloned repository directory. It's a project-level command that only works in this repo.
 
 ### Audio Not Working
 Check that your platform has the required audio player:
@@ -145,7 +157,7 @@ chmod +x ~/.claude/hooks/*
 1. Fork the repository
 2. Create a feature branch
 3. Add your skills, commands, or configurations
-4. Test with `/setup`
+4. Test with `HOME="$(mktemp -d)" ./install.sh`
 5. Submit a pull request
 
 ---

@@ -1,3 +1,4 @@
+# Reference only: install.sh and settings.json are what actually get deployed.
 # claudefiles.yaml
 name: Olatisunkanmi/claudefiles
 description: Portable Claude Code configuration

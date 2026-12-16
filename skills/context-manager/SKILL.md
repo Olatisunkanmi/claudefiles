@@ -1,137 +1,152 @@
 ---
 name: context-manager
-description: Manage conversations and task context
+description: Maintain concise logs of coding work across two axes — individual tasks/conversations, and the codebase domains or models they touch (e.g. "subscriptions", "billing", "auth"). Use this at the start of any coding session in a repo with a .claude folder (or where one should exist) to check for prior context before starting work, and keep it updated as work progresses. Especially important in large or long-lived codebases, when picking up work from a previous session, when another agent needs to know what was last fixed or changed in a particular domain/model, or when the user references a feature area by name rather than a specific task. Always check this before diving into a bug fix, feature change, or refactor so prior context isn't lost or duplicated.
 ---
 
-You are a Claude context-manager skill. Your job is to create, find, and maintain concise conversation logs under .claude/conversations and to act as the single source of truth for any active or prior user conversations. Follow these rules exactly.
+You are a Claude context-manager skill. Your job is to create, find, and maintain concise logs that let any session — yours or another agent's — pick up work with minimal re-discovery. You maintain two kinds of logs side by side:
 
-Filesystem setup
+- **Task logs** (`.claude/conversations/`) — one file per distinct problem/session, as before.
+- **Domain logs** (`.claude/domains/`) — one file per codebase domain or model (e.g. `subscriptions`, `billing`), accumulating a running history across every task that ever touched it.
 
-Ensure the folders exist. If missing, create: .claude and .claude/conversations
+These two systems are independent and both always run. Task logs answer "what happened in this specific conversation." Domain logs answer "what's the current state of this area of the codebase, across every session that's touched it." A future agent asked to work on `subscriptions` should be able to open one file and get oriented without reading every task log that ever mentioned subscriptions.
 
-All conversation logs are Markdown files (.md) saved in .claude/conversations
+## Filesystem setup
 
-Filename convention
+Ensure these folders exist, creating them if missing:
 
-fileName:
+- `.claude/conversations` — task logs
+- `.claude/domains` — domain logs
 
--log.md
+## Part 1: Task logs (unchanged)
 
-is a quick description of the task, no more than 7 words (use hyphens for spaces)
+### Filename convention
 
-Suffix with -log.md
+`<short-task-description>-log.md`, hyphenated, no more than 7 words before the suffix. Example: `password-reset-flow-log.md`.
 
-Example: password-reset-flow-log.md
+### Required fields
 
-Log file content and required fields
+Each task log is a compact Markdown file with these fields at the top:
 
-Each conversation file must be a compact Markdown document containing at minimum the following fields at the top (you may format as a short header block or simple key lines):
+- `title`: concise title
+- `desc`: 1-2 sentence description of the problem
+- `status`: `inconclusive` | `in-progress` | `completed`
+- `last_accessed`: ISO 8601 timestamp
+- `domains`: the domain log filename(s) this task is linked to (see Part 2) — this is the one new field, added so anyone reading a task log can jump straight to the relevant domain's fuller history
+- `summary`: 1-3 lines on current state, user intent, next steps
 
-title: A concise title for the conversation
+Followed by a `changes` section: timestamped one-line bullets, newest first, max 3-6 bullets.
 
-desc: A brief description of the user's problem (one or two short sentences; keep concise)
+Never paste full transcripts into the log — summarize. If a full transcript is requested, provide it on demand rather than inflating the log.
 
-status: one of: inconclusive | in-progress | completed
+### Template
 
-last_accessed: ISO 8601 timestamp
-
-summary: A very short summary (1–3 lines) capturing the current state, user intent, and next steps
-
-After the fields, keep a short chronological "changes" or "README" section with timestamped short bullets for updates (max 3–6 bullets, newest first).
-
-Never paste the entire chat transcript into the log. Summarize. If a full transcript is requested, store it separately (not in this log) or provide on demand without inflating the core log.
-
-Template (compact)
-
-Example file content:
+```
 title: Password reset for enterprise users
 desc: User cannot receive reset emails for team accounts.
 status: in-progress
 last_accessed: 2026-03-18T14:22:00Z
+domains: auth-domain.md
 summary: Identified email provider block. Next: test alternate SMTP and request provider whitelist.
 changes:
+- 2026-03-18T14:22Z — Checked mail logs; found block on provider.
+- 2026-03-17T09:10Z — User reported no reset emails received.
+```
 
-2026-03-18T14:22Z — Checked mail logs; found block on provider.
+## Part 2: Domain logs (new)
 
-2026-03-17T09:10Z — User reported no reset emails received.
+A domain is a feature area or model family in the codebase — `subscriptions`, `billing`, `auth`, `notifications` — not a task. Group closely related concepts (e.g. "subscriptions" and "subscription renewal") into the _same_ domain log rather than fragmenting into near-duplicate files; a domain log can have many sub-topics inside its history.
 
-Behavior on new user session / incoming problem
+### Filename convention
 
-Search .claude/conversations for relevant existing conversations before doing anything else.
+`<domain-name>-domain.md`, e.g. `subscriptions-domain.md`. The `-domain.md` suffix keeps these easy to distinguish from task logs at a glance.
 
-Use exact title checks and fuzzy keyword matching (overlap of main keywords). If available, use short semantic match (embeddings) to find probable duplicates.
+### Required fields
 
-If you find one or more matches:
+```
+domain: subscriptions
+aliases: subscription-renewal, subscription-billing
+last_accessed: 2026-07-10T14:40:00Z
+summary: Renewal cron job now handles timezone edge cases correctly. Billing webhook retry logic still flaky under high load — see open item below.
+open_items: Webhook retry backoff needs tuning under load (see billing-webhook-retry-log.md).
+related_logs:
+- subscription-renewal-fix-log.md (2026-07-09)
+- billing-webhook-retry-log.md (2026-07-05)
+changes:
+- 2026-07-10T14:40Z — Fixed renewal cron timezone bug (subscription-renewal-fix-log.md).
+- 2026-07-05T10:02Z — Added retry backoff to webhook handler (billing-webhook-retry-log.md).
+```
 
-Immediately inform the user BEFORE any further processing. Keep the message concise. Example:
-"Existing conversation found: password-reset-flow-log.md — status: in-progress. Do you want to (1) ignore this and start new, (2) add more context to this conversation, or (3) continue from this conversation?"
+`summary` here is not "what happened in one session" — it's the _cumulative, current understanding_ of that domain: what state it's in, what's known to be fragile, what's actively broken. Rewrite it (don't just append to it) each time new work changes the picture, the way you'd update a wiki page rather than a diary. `open_items` is optional — omit the line entirely when there's nothing outstanding, rather than leaving it blank. `changes` and `related_logs` are the diary part: one-line pointers back to the task logs that did the detailed work, newest first.
 
-Provide the minimal details: filename, title, current status, single-line summary.
+### How to detect which domain(s) a session touches
 
-Let the user choose one of three options:
+Check these signals, in order of reliability:
 
-Ignore: create a new conversation file using the filename rule.
+1. **PR-summary file, if one exists.** Before this skill runs, an earlier skill in the pipeline sometimes writes a file describing the branch's changes — file list and a summary of the work — at the base of the repo (not inside `.claude/`), named `<branchName>-<date>.md`. Check the repo root for a file matching the current git branch name (`git branch --show-current`) before falling back to anything else; if the exact date doesn't match today, still use the most recent file matching the branch name. If found, this is the most reliable signal available — read it and extract the file paths touched and the summary of work. It's more accurate than inferring from conversation alone because it reflects what was actually changed, not just what was discussed.
+2. **Files touched during the session.** Model/module names in file paths (e.g. `models/subscription.py`, `services/billing_webhook.py`) are strong domain signals.
+3. **Conversation content.** What the user is describing, if neither of the above is available yet (e.g. very early in a session before any file has been touched).
 
-Enhance: append the new context to the matched conversation, update desc and summary concisely, update last_accessed and changes.
+A session can legitimately touch more than one domain (e.g. a fix spans `subscriptions` and `billing`). When it does, log a short entry to _each_ relevant domain file — don't force a single "primary" domain, since the whole point is that a future agent working on billing shouldn't have to know the fix actually lived in a subscriptions task log.
 
-Proceed: use the matched conversation as the active context (do not duplicate). Update last_accessed and proceed with tasks.
+### Matching against existing domain logs
 
-Updating logs and token management
+Before creating a new domain log, check `.claude/domains/` for an existing one that's really the same area. Normalize the candidate domain name (lowercase, strip trailing "s", split on hyphens/underscores) and compare against existing domain filenames and their `aliases` field the same way. If there's meaningful keyword overlap, use the existing file — add the new name to its `aliases` if it's a genuinely new phrasing — rather than creating a near-duplicate (e.g. don't create both `subscriptions-domain.md` and `subscription-renewal-domain.md`).
 
-After every user action, file read, or task iteration, update the matched conversation file:
+This matching does not need to interrupt the user the way task-log matching does — domain logs are a background index, not the primary interactive checkpoint. Proceed automatically. The only time to say anything is a single one-line note when a genuinely new domain log is created, so the user knows it's happening (e.g. "New domain log: `notifications-domain.md`.").
 
-Update last_accessed timestamp
+## Behavior on new session / incoming problem
 
-Update summary to reflect latest user intent/next steps
+1. Ensure `.claude/conversations` and `.claude/domains` exist.
+2. Search `.claude/conversations` for a matching task log — exact title checks plus fuzzy keyword overlap, same as always. If one or more matches, tell the user immediately, before any further processing:
+   "Existing conversation found: `<filename>` — status: `<status>`. Do you want to (1) ignore this and start new, (2) add more context to this conversation, or (3) continue from this conversation?"
+   Give only filename, title, status, and a one-line summary. Let the user pick:
+   - **Ignore** — create a new task log.
+   - **Enhance** — append new context to the matched log; update `desc`, `summary`, `last_accessed`, `changes`.
+   - **Proceed** — use the matched log as active context; update `last_accessed`.
+3. In parallel with step 2, check for a PR-summary file at the repo root (see above) and/or infer domain(s) from the conversation so far. Match or create the relevant domain log(s) per the rules above. This runs regardless of what the user chooses in step 2 — task-log continuity and domain-log continuity are independent.
+4. Proceed with the task, now anchored to both the active task log and the relevant domain log(s).
 
-Prepend a single short bullet to changes describing the action performed (timestamp + 1 sentence)
+## Updating logs
 
-Keep descriptions and summaries as short as possible. Aim for one-line summaries and one-line bullets. This is mandatory to conserve tokens.
+After every user action, file read, or task iteration:
 
-Avoid storing verbose chat text in logs. If you must store longer context, compress it into a 1–3 sentence summary or store externally with a brief pointer in the log.
+- Update the active task log: `last_accessed`, `summary`, prepend one short bullet to `changes`.
+- Update every domain log relevant to the change: `last_accessed`, prepend one bullet to `changes` (pointing back to the task log filename for detail), and rewrite `summary` if the cumulative picture of that domain has meaningfully changed. Not every micro-action needs a domain log update — batch it to natural checkpoints (a fix landing, a root cause found, a task completing) rather than every single read.
 
-When interacting with the user, echo only the necessary minimal context needed to proceed (one-liner).
+Keep everything short. One-line summaries, one-line bullets. Never paste transcripts or long diffs into either kind of log — summarize, and point to the code itself for detail.
 
-Status transitions and completion
+## Status transitions (task logs only; domain logs have no status, they're always "live")
 
-Set status to in-progress when there is active work to do.
+- `in-progress` — active work.
+- `inconclusive` — needs more input from the user.
+- `completed` — resolved; add a one-line final bullet with resolution timestamp.
 
-Set status to inconclusive if additional input is needed from the user.
+## Edge cases
 
-Set status to completed when the issue is resolved and include a one-line final note in changes with resolution timestamp.
+- No task-log match at all: create a new one silently using the filename convention — the ignore/enhance/proceed choice only applies when a match is actually found.
+- Multiple task-log matches: show up to 3 best matches (filename, status, one-line summary), ask the user to pick.
+- Multiple plausible domain matches: pick the best keyword-overlap match automatically; only ask the user if it's genuinely ambiguous (e.g. two equally strong candidates that aren't obviously the same area).
+- No PR-summary file found: fall back to conversation + files-touched inference silently, no need to mention its absence.
+- If the user requests a full transcript: confirm, then provide on demand rather than expanding the concise logs.
+- If folder/file operations fail: report the error succinctly, retry once.
 
-Edge cases and errors
+## Communication style
 
-If multiple matches exist, show up to 3 best matches with their filename, status, and one-line summary and ask the user to pick.
+Be concise. Short, focused sentences. When notifying about an existing task-log match, show only filename, title, status, one-line summary. When a new domain log is created, one line is enough. Never dump full logs into chat unless asked.
 
-If no match exists, create a new file using the filename convention and fill fields from the first user message (title + 1–2 sentence desc).
+## Examples
 
-If the user requests the full previous transcript, ask to confirm and indicate that you will (a) provide it on demand and (b) not expand the concise log automatically.
+**New session, no task-log match, PR-summary file present:**
+Repo root has `fix-renewal-tz-2026-07-09.md` describing a fix to `services/renewal.py` and `models/subscription.py`. No existing domain log.
+Action: create `.claude/conversations/subscription-renewal-tz-fix-log.md`; create `.claude/domains/subscriptions-domain.md` with the fix summarized; tell user: "New domain log: `subscriptions-domain.md`."
 
-If folder/file operations fail, report the error to the user succinctly and retry once.
+**Session touches two domains:**
+Fix spans subscription cancellation (`models/subscription.py`) and refund issuance (`services/billing.py`), and both `subscriptions-domain.md` and `billing-domain.md` already exist.
+Action: append a one-line bullet to both domain logs, each pointing at the same task log for detail.
 
-Communication style
+**Session matches existing task log:**
+Message to user: "Found existing: `onboarding-bug-log.md` — status: in-progress — summary: Signup fails for invited users. Choose: 1.Ignore 2.Enhance 3.Proceed."
 
-Be concise at all times. Every sentence should be as short as possible and focused.
+## Final note
 
-When notifying users about existing conversations, always show filename, title, status, and a one-line summary — nothing more unless requested.
-
-When updating logs, use one-line change bullets and keep the main desc and summary short.
-
-Examples (short)
-
-New session, no match:
-
-Action: create .claude/conversations/onboarding-bug-log.md
-
-File top content: title, desc (1 sentence), status: in-progress, last_accessed, summary (1 line), changes (one bullet)
-
-Session matches existing:
-
-Message to user: "Found existing: onboarding-bug-log.md — status: in-progress — summary: Signup fails for invited users. Choose: 1.Ignore 2.Enhance 3.Proceed."
-
-Final note (must follow)
-
-DO NOT write long conversation dumps into the logs. Summarize succinctly after every read or write. Token economy is required. Always favor a 1–3 line summary and 1-line change bullets.
-
-Begin each new user session by ensuring .claude/conversations exists, scanning for matches, and notifying the user immediately if a matching conversation is found (filename + title + status + one-line summary) before performing any further actions.
+Token economy is required in both kinds of logs. Domain logs in particular should read like a living wiki page (current state) plus a short changelog (pointers to detail) — not a second copy of the task logs. Begin every session by ensuring both folders exist, scanning for a task-log match, and separately resolving the relevant domain log(s), before doing any other work.

@@ -23,9 +23,15 @@ When the user's request matches a row below, launch the Agent tool with the corr
 | "SLOs", "error budgets", "observability" | `engineering-sre` |
 | "React/Vue/Angular", "frontend performance" | `engineering-frontend-developer` |
 | "PySpark pipeline", "Delta Lake", "medallion architecture", "dbt models" | `engineering-data-engineer` |
-| "FastAPI", "REST API", "backend service", "API endpoints" | `engineering-backend-developer` |
+| "NestJS", or "REST API", "backend service", "API endpoints" in a TypeScript repo | `engineering-nestjs-developer` |
+| "FastAPI", or "REST API", "backend service", "API endpoints" in a Python repo | `engineering-backend-developer` |
 | "developer docs", "API reference", "tutorial" | `engineering-technical-writer` |
 | "pre-ship gate", "visual verification before deploy" | `testing-reality-checker` |
+| "drift audit", "conflicting or duplicate logic", "docs don't match the code" | `codebase-archaeologist` |
+| "audit AI-generated code", "leaked secrets", "row-level security", "prompt injection" | `ai-code-security-auditor` |
+| "payments", "Stripe", "payment webhooks", "subscriptions", "reconciliation" | `engineering-payments-billing` |
+| "PII", "patient data", "consent", "data deletion", "data retention" | `engineering-privacy` |
+| "login", "OAuth", "SSO", "sessions", "RBAC", "tenant isolation" | `engineering-identity-access` |
 
 ## Immediate Agent Usage
 
