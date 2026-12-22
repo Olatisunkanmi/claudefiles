@@ -35,11 +35,12 @@
 | "grill me on this", "poke holes in my idea", "help me think this through", "what am I not thinking about" | `/mine.grill` |
 | "interview this idea", "spec this out", "help me define what I want to build", "interviewer" | `/mine.specify` |
 | "specify this feature", "write a spec", "define requirements" | `/mine.specify` |
-| "build this", "implement this", "make this change", "start a feature" | `/mine.build` |
+| "build this", "implement this", "make this change", "start a feature" | `/mine.build` (in a repo registered in `${CLAUDE_HOME:-~/.claude}/pm/registry.json`, route to `/mine.pm plan` instead) |
 | "design this change", "write a design doc", "investigate before planning" | `/mine.design` |
 | "draft a plan", "create work packages", "generate WPs" | `/mine.draft-plan` |
 | "review this plan", "check the plan", "plan review" | `/mine.plan-review` |
 | "execute the plan", "orchestrate implementation", "start executing" | `/mine.orchestrate` |
+| "next ticket", "what's on the board", "pm check-in", "plan this feature into tickets", "work on <KEY>", "verify <KEY>", "request changes on <KEY>" | `/mine.pm` |
 | "review the implementation", "post-implementation review" | `/mine.orchestrate` (impl-review runs automatically in Phase 3) |
 | "move WP to doing", "WP status", "kanban" | `/mine.wp` |
 | "archive completed specs", "clean up old WPs", "remove working documents", "one-time cleanup of design files" | `spec-helper archive --all` |
@@ -87,6 +88,7 @@ Purpose-built scripts in `~/.local/bin/`. **Use these instead of raw shell comma
 | "changed files on this branch", "branch diff file names" | `git-branch-diff-files` |
 | "base branch", "what branch did this come from" | `git-branch-base` |
 | "detect git platform", "github or ado" | `git-platform` |
+| "pm ledger", "append to the mine.pm ledger", "fold the ledger", "ledger events", "board changes with no ledger event" | `pm-ledger` |
 | "validate agent files", "check skill schema" | `agnix-check` |
 | "cancel builds", "cancel pipeline runs", "list ADO builds" | `ado-builds` |
 | "build logs", "CI logs", "why did the build fail" | `ado-logs` |

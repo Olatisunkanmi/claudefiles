@@ -14,6 +14,8 @@ user-invocable: true
 
 ## Your task
 
+**Pre-step:** If this repo's `origin` (normalised per `mine.pm/references/settings-schema.md#remote-normalisation`) is a key in `~/.claude/pm/registry.json`, the PR guard hook requires the ticket key in the PR title or branch: suggest `/mine.pm plan` for the change and use `<KEY>: <summary>` as the title.
+
 Based on the above changes:
 
 1. **Detect platform** by running `git-platform`. If output is `unknown`, inform the user the platform is unsupported and stop. If `github`, use `gh` CLI. If `ado`, use `az` CLI.

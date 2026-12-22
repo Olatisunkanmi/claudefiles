@@ -20,6 +20,8 @@
       "Edit(/tmp/*)",
       "Edit(/tmp/**)",
       "Bash(claude-log:*)",
+      "Bash(pm-ledger:*)",
+      "Bash(python3 ~/.claude/scripts/hooks/pm-pr-guard.py --selftest)",
       "Bash(get-tmp-filename)",
       "Bash(get-skill-tmpdir:*)",
       "Bash(git-default-branch)",
@@ -130,6 +132,28 @@
             "type": "command",
             "command": "bash $HOME/.claude/hooks/gsd-validate-commit.sh",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME:-$HOME/.claude}/scripts/hooks/pm-pr-guard.py",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME:-$HOME/.claude}/scripts/hooks/pm-pr-guard.py",
+            "timeout": 10,
+            "onFailure": "continue"
           }
         ]
       }

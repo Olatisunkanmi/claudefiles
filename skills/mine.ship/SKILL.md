@@ -16,6 +16,8 @@ user-invocable: true
 
 Ship the current changes: commit, push, and open a PR. Follow each phase in order.
 
+**Pre-step:** If this repo's `origin` (normalised per `mine.pm/references/settings-schema.md#remote-normalisation`) is a key in `~/.claude/pm/registry.json`, the PR guard hook requires the ticket key in the PR title or branch: suggest `/mine.pm plan` for the change and use `<KEY>: <summary>` as the title.
+
 ### Phase 1 — Commit & Push
 
 Follow **all steps in `mine.commit-push`** exactly (read `skills/mine.commit-push/SKILL.md` and execute its full workflow). When that phase completes successfully — changes committed and pushed — continue to Phase 2 below.
