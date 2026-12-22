@@ -118,6 +118,7 @@ Longer workflows. Ask in plain words or type the name, such as `/mine.ship`. [`r
 | `mine.orchestrate` | Carries out the plan, reviewing each step |
 | `mine.implementation-review` | Final review, run by `mine.orchestrate` |
 | `mine.wp` | Moves and lists work packages |
+| `mine.pm` | Runs delivery through a ticket board: plans features into tickets, dispatches agents with full context, verifies their PRs, and resyncs the board |
 
 ### Review and ship
 
@@ -204,6 +205,7 @@ Hooks run by themselves at set moments.
 | Claude finishes | Plays a random sound and saves the conversation to memory\* |
 | A file is written | Reminds Claude to read the file first, and to keep linked sections of shaping documents in step |
 | A tool finishes | Warns when the session is running out of room; prompts for a retrospective at milestones† |
+| Before a PR is created | `pm-pr-guard.py` refuses it without a ticket key in repos registered with `mine.pm`; if the hook breaks it lets the call through and logs to `~/.claude/pm/hook.log` |
 | Always | The status line shows the project, branch, and number of changes |
 
 \* Needs `--with-tools`. † Only in projects with a `.claude/retrospective.config.json`.
@@ -222,7 +224,7 @@ Installed to `~/.local/bin/`. Most explain themselves with `--help`.
 | Azure DevOps | `ado-builds`, `ado-logs`, `ado-pr`, `ado-pr-threads` (sharing `ado-common.sh`) |
 | Git | `git-default-branch`, `git-platform`, `git-branch-base`, `git-branch-log`, `git-branch-diff-stat`, `git-branch-diff-files` |
 | Claude Code | `claude-log`, `claude-tmux`, `claude-merge-settings` |
-| For skills and this repo | `get-skill-tmpdir`, `get-tmp-filename`, `edit-manifest`, `agnix-check`, `lint-cli-conventions` |
+| For skills and this repo | `pm-ledger` (the `mine.pm` ledger), `get-skill-tmpdir`, `get-tmp-filename`, `edit-manifest`, `agnix-check`, `lint-cli-conventions` |
 
 ## Settings and plugins
 

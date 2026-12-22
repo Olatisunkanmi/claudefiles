@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""pm-ledger: append to and fold the mine.pm per-project ledger.
+
+Ledger path: ${CLAUDE_HOME:-~/.claude}/pm/<project>/ledger.jsonl
+Append-only: each write is one JSON line on an O_APPEND fd, fsynced; a torn
+last line (no trailing newline) is healed by a leading newline on next append.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+EVENTS = (
+    "planned", "dispatched", "claimed", "pr_linked", "sent_back", "verified",
+    "blocked", "status_set", "done_confirmed", "worktree_created",
+    "worktree_removed", "checked_in",
+)
+TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+CUTOFF_DAYS = 14
+REASON_MAX = 2000
+CORRELATE_WINDOW_S = 600
+KINDS = ("owner", "verify")
+JUSTIFIES = {
+    "in_progress": ("claimed", "status_set", "sent_back"),
+    "in_review": ("verified", "status_set"),
+    "blocked": ("blocked",),
+    "done": ("done_confirmed", "status_set"),
+    "todo": ("status_set", "planned"),
+}
+TS_RE = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})"
+)
+PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+TICKET_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[0-9]+")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def fmt(moment: datetime) -> str:
+    return moment.strftime(TS_FORMAT)
+
+
+def project_arg(value: str) -> str:
+    if not PROJECT_RE.fullmatch(value) or ".." in value:
+        raise argparse.ArgumentTypeError("invalid project name: %r" % value)
+    return value
+
+
+def ticket_arg(value: str) -> str:
+    if not TICKET_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("invalid ticket key: %r" % value)
+    return value
+
+
+def parse_ts(value) -> datetime:
+    """ISO-8601 with optional fraction and Z/+HH:MM offset, normalised to UTC."""
+    match = TS_RE.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError("bad timestamp: %r" % (value,))
+    year, mon, day, hour, minute, sec, frac, zone = match.groups()
+    micro = int((frac or "0")[:6].ljust(6, "0"))
+    offset = timedelta(0)
+    if zone != "Z":
+        digits = zone[1:].replace(":", "")
+        offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+        if zone[0] == "-":
+            offset = -offset
+    moment = datetime(int(year), int(mon), int(day), int(hour), int(minute), int(sec),
+                      micro, tzinfo=timezone.utc)
+    return moment - offset
+
+
+def ts_arg(value: str) -> datetime:
+    try:
+        return parse_ts(value)
+    except (ValueError, TypeError):
+        raise argparse.ArgumentTypeError("expected ISO timestamp like 2026-01-01T00:00:00Z (fractions and +HH:MM offsets ok): %r" % value)
+
+
+def ledger_path(project: str) -> Path:
+    base = os.environ.get("CLAUDE_HOME") or os.path.join(os.path.expanduser("~"), ".claude")
+    return Path(base) / "pm" / project / "ledger.jsonl"
+
+
+def parse_value(raw: str):
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    return raw
+
+
+def parse_sets(pairs: list) -> dict:
+    fields = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or not key:
+            raise ValueError("--set expects key=value, got: " + pair)
+        if CONTROL_RE.search(key) or CONTROL_RE.search(value):
+            raise ValueError("--set may not contain newline or control characters")
+        fields[key] = parse_value(value)
+    return fields
+
+
+def read_reason(path: str) -> str:
+    text = Path(path).read_text(encoding="utf-8").strip()
+    text = " ".join(text.split("\n")).replace("\r", " ")
+    if len(text) > REASON_MAX:
+        text = text[:REASON_MAX - 1] + "\u2026"
+    return text
+
+
+def build_entry(args: argparse.Namespace) -> dict:
+    entry = {"ts": fmt(utc_now()), "event": args.event}
+    if args.ticket:
+        entry["ticket"] = args.ticket
+    sets = parse_sets(args.set)
+    reserved = sorted(k for k in sets if k in ("ts", "event", "ticket", "reason"))
+    if reserved:
+        raise ValueError("--set may not set reserved field(s): %s" % ", ".join(reserved))
+    if sets.get("kind", "owner") not in KINDS:
+        raise ValueError("--set kind must be one of: " + ", ".join(KINDS))
+    if "scan_started" in sets:
+        try:
+            parse_ts(sets["scan_started"])
+        except (ValueError, TypeError):
+            raise ValueError("--set scan_started must be an ISO UTC time like 2026-01-31T09:00:00Z")
+    if args.event == "worktree_removed" and not sets.get("worktree"):
+        raise ValueError("worktree_removed needs --set worktree=<path>")
+    entry.update(sets)
+    if args.reason_file:
+        entry["reason"] = read_reason(args.reason_file)
+    return entry
+
+
+def needs_newline(path: Path) -> bool:
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with open(str(path), "rb") as handle:
+        handle.seek(-1, os.SEEK_END)
+        return handle.read(1) != b"\n"
+
+
+def write_line(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prefix = "\n" if needs_newline(path) else ""
+    data = (prefix + line + "\n").encode("utf-8")
+    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        while data:
+            written = os.write(fd, data)
+            data = data[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def cmd_append(args: argparse.Namespace) -> int:
+    if args.event not in EVENTS:
+        sys.stderr.write("pm-ledger: unknown event %r (known: %s)\n" % (args.event, ", ".join(EVENTS)))
+        return 2
+    try:
+        entry = build_entry(args)
+    except (ValueError, OSError) as exc:
+        sys.stderr.write("pm-ledger: %s\n" % exc)
+        return 2
+    line = json.dumps(entry, ensure_ascii=False)
+    try:
+        write_line(ledger_path(args.project), line)
+    except OSError as exc:
+        sys.stderr.write("pm-ledger: cannot write ledger: %s\n" % exc)
+        return 2
+    print(line)
+    return 0
+
+
+def read_entries(path: Path) -> tuple:
+    entries, bad = [], 0
+    if not path.exists():
+        return entries, bad
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("event"), str):
+            entries.append(obj)
+        else:
+            bad += 1
+    return entries, bad
+
+
+def new_ticket(ts) -> dict:
+    return {
+        "first_ts": ts, "last_ts": ts, "branch": None, "worktree": None,
+        "pr": None, "agent": None, "verified_sha": None,
+        "sent_back_count": 0, "worktree_open": False, "worktrees": [],
+    }
+
+
+def apply_worktree(state: dict, entry: dict) -> None:
+    path, kind = entry.get("worktree"), entry.get("kind", "owner")
+    trees = state["worktrees"]
+    if entry["event"] == "worktree_created":
+        trees[:] = [w for w in trees if w["path"] != path]
+        trees.append({"path": path, "kind": kind, "open": True})
+        return
+    for tree in (w for w in trees if w["path"] == path):
+        tree["open"] = False
+
+
+def apply_event(state: dict, entry: dict) -> None:
+    event = entry["event"]
+    state["last_ts"] = entry.get("ts", state["last_ts"])
+    if entry.get("kind") != "verify":
+        for key in ("branch", "worktree", "pr"):
+            if entry.get(key):
+                state[key] = entry[key]
+    elif entry.get("pr"):
+        state["pr"] = entry["pr"]
+    if event == "dispatched":
+        state["agent"] = entry.get("reason")
+    elif event == "claimed" and entry.get("actor") in ("owner", "worker:owner"):
+        state["agent"] = None
+    elif event == "verified":
+        state["verified_sha"] = entry.get("sha")
+    elif event in ("worktree_created", "worktree_removed"):
+        apply_worktree(state, entry)
+        owners = [w for w in state["worktrees"] if w["kind"] == "owner"]
+        state["worktree_open"] = owners[-1]["open"] if owners else False
+    if event == "sent_back":
+        state["sent_back_count"] += 1
+    elif event in ("verified", "status_set"):
+        state["sent_back_count"] = 0
+
+
+def fold_cutoff(entries: list) -> str:
+    done = [
+        e for e in entries
+        if e["event"] == "checked_in" and e.get("scan_complete") in (True, "true") and e.get("ts")
+    ]
+    if done:
+        started = done[-1].get("scan_started")
+        try:
+            return fmt(parse_ts(started))
+        except (ValueError, TypeError):
+            return done[-1]["ts"]
+    return fmt(utc_now() - timedelta(days=CUTOFF_DAYS))
+
+
+def fold(entries: list, ticket_filter: "str | None") -> dict:
+    tickets = {}
+    for entry in entries:
+        key = entry.get("ticket")
+        if not key or (ticket_filter and key != ticket_filter):
+            continue
+        state = tickets.setdefault(key, new_ticket(entry.get("ts")))
+        apply_event(state, entry)
+    return tickets
+
+
+def cmd_fold(args: argparse.Namespace) -> int:
+    entries, bad = read_entries(ledger_path(args.project))
+    result = {
+        "tickets": fold(entries, args.ticket),
+        "cutoff": fold_cutoff(entries),
+        "unparsable_lines": bad,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def entry_time(entry: dict):
+    try:
+        return parse_ts(entry.get("ts"))
+    except (ValueError, TypeError):
+        return None
+
+
+def cmd_events(args: argparse.Namespace) -> int:
+    entries, bad = read_entries(ledger_path(args.project))
+    out = []
+    for entry in entries:
+        if args.ticket and entry.get("ticket") != args.ticket:
+            continue
+        if args.since is not None:
+            moment = entry_time(entry)
+            if moment is None or moment < args.since:
+                continue
+        out.append(entry)
+    sys.stderr.write("pm-ledger: unparsable_lines=%d\n" % bad)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def load_changes(path: str) -> list:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("changes file must be a JSON array")
+    for change in data:
+        if not isinstance(change, dict) or not isinstance(change.get("ticket"), str):
+            raise ValueError("each change needs a ticket")
+        if not isinstance(change.get("to"), str) or not change["to"].strip():
+            raise ValueError("each change needs a 'to' status")
+    return data
+
+
+def status_key(value: str) -> str:
+    return re.sub(r"[\s-]+", "_", value.strip().lower())
+
+
+def is_covered(change: dict, moment: datetime, stamped: dict) -> bool:
+    allowed = JUSTIFIES.get(status_key(change["to"]), ())
+    return any(
+        event in allowed and abs((when - moment).total_seconds()) <= CORRELATE_WINDOW_S
+        for when, event in stamped.get(change["ticket"], [])
+    )
+
+
+def cmd_correlate(args: argparse.Namespace) -> int:
+    try:
+        changes = load_changes(args.changes_file)
+    except (ValueError, TypeError, OSError) as exc:
+        sys.stderr.write("pm-ledger: bad changes file: %s\n" % exc)
+        return 2
+    entries, _ = read_entries(ledger_path(args.project))
+    stamped = {}
+    for entry in entries:
+        moment = entry_time(entry)
+        if moment is not None and entry.get("ticket"):
+            stamped.setdefault(entry["ticket"], []).append((moment, entry["event"]))
+    violations, unparsable = [], []
+    for change in changes:
+        try:
+            moment = parse_ts(change.get("ts"))
+        except (ValueError, TypeError):
+            unparsable.append(change)
+            continue
+        if not is_covered(change, moment, stamped):
+            violations.append(change)
+    print(json.dumps({"violations": violations, "unparsable": unparsable},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pm-ledger", description="Append to and fold the mine.pm ledger.",
+        epilog="Ledger file: ${CLAUDE_HOME:-~/.claude}/pm/<project>/ledger.jsonl",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    app = sub.add_parser("append", help="append one event line")
+    app.add_argument("--project", required=True, type=project_arg)
+    app.add_argument("--event", required=True, help="one of: " + ", ".join(EVENTS))
+    app.add_argument("--ticket", type=ticket_arg, help="ticket key (omit for project-level events)")
+    app.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                     help="extra field; true/false become booleans (kind=verify|owner on worktree_*; scan_started=ISO on checked_in; actor=worker:owner (or owner) on claimed)")
+    app.add_argument("--reason-file", help="file whose stripped, single-lined text is the reason")
+    app.set_defaults(func=cmd_append)
+    fld = sub.add_parser("fold", help="print the per-ticket fold as JSON")
+    fld.add_argument("--project", required=True, type=project_arg)
+    fld.add_argument("--ticket", type=ticket_arg, help="only this ticket")
+    fld.set_defaults(func=cmd_fold)
+    evt = sub.add_parser("events", help="print matching ledger entries as a JSON array")
+    evt.add_argument("--project", required=True, type=project_arg)
+    evt.add_argument("--ticket", type=ticket_arg, help="only this ticket")
+    evt.add_argument("--since", type=ts_arg, help="only entries at/after this ISO ts")
+    evt.set_defaults(func=cmd_events)
+    cor = sub.add_parser("correlate", help="list board changes no ledger event justifies",
+                           description="Print {\"violations\": [...], \"unparsable\": [...]}. A change "
+                           "{ticket, ts, to} is covered only by a ledger event for that ticket within "
+                           "+-600s that justifies `to` (in_progress: claimed/status_set/sent_back; "
+                           "in_review: verified/status_set; blocked: blocked; done: done_confirmed/"
+                           "status_set; todo: status_set/planned). `to` is required. Changes whose ts "
+                           "cannot be parsed are listed under unparsable instead of failing.")
+    cor.add_argument("--project", required=True, type=project_arg)
+    cor.add_argument("--changes-file", required=True,
+                     help='JSON array of {"ticket","ts","to"} board changes')
+    cor.set_defaults(func=cmd_correlate)
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

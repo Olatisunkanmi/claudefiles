@@ -12,6 +12,8 @@ One command to go from idea to shipped code. Routes your request to the right wo
 
 $ARGUMENTS — a description of the change to build. If empty, ask.
 
+**Pre-step:** If this repo's `origin` (normalised per `mine.pm/references/settings-schema.md#remote-normalisation`) is a key in `~/.claude/pm/registry.json`, the PR guard hook requires the ticket key in the PR title or branch: suggest `/mine.pm plan` for the change and use `<KEY>: <summary>` as the title.
+
 ---
 
 ## Phase 1: Understand the Request
